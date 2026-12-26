@@ -1,0 +1,266 @@
+module args_test;
+
+import args;
+import std.io;
+import std.string;
+import std.testing;
+import std.vec;
+
+fn greet() -> ArgParser {
+    let p = parser("greet", "Print a greeting.");
+    let p = flag_bool(p, "loud", "l", "Print in upper case");
+    let p = flag_int(p, "times", "n", "How often to greet", 1);
+    let p = flag_string(p, "sep", "", "Separator", ", ");
+    let p = required_string(p, "lang", "", "Language code");
+    let p = positional(p, "name", "Who to greet");
+    rest(p, "extra", "More names")
+}
+
+fn kind_name(kind: ArgsErrorKind) -> String {
+    match kind {
+        HelpRequested => "HelpRequested",
+        UnknownFlag => "UnknownFlag",
+        MissingValue => "MissingValue",
+        InvalidValue => "InvalidValue",
+        MissingRequired => "MissingRequired",
+        UnexpectedArgument => "UnexpectedArgument",
+        InvalidDeclaration => "InvalidDeclaration",
+        UndeclaredName => "UndeclaredName",
+        WrongKind => "WrongKind",
+    }
+}
+
+fn shown_error(err: ArgsError) -> String {
+    f"{kind_name(err.kind)} [{err.name}] [{err.value}] {err.message}"
+}
+
+fn values(a: ParsedArgs) -> Result[String, ArgsError] {
+    let loud = get_bool(a, "loud")?;
+    let times = get_int(a, "times")?;
+    let sep = get_string(a, "sep")?;
+    let lang = get_string(a, "lang")?;
+    let name = get_positional(a, "name")?;
+    let extra = string.join(rest_values(a), "+");
+    let given = is_given(a, "times");
+    Ok(f"loud={loud} times={times} given={given} sep=[{sep}] lang={lang} name={name} extra={extra}")
+}
+
+/// What `greet` makes of a command line. A space ends an argument.
+fn greeted(line: String) -> String {
+    match parse(greet(), string.split(line, " ")) {
+        Ok(a) => match values(a) {
+            Ok(text) => text,
+            Err(err) => shown_error(err),
+        },
+        Err(err) => shown_error(err),
+    }
+}
+
+#[test]
+fn flags_have_defaults_and_values() -> () effects { panic } {
+    assert_eq(
+        greeted("--lang=en Ann"),
+        "loud=false times=1 given=false sep=[, ] lang=en name=Ann extra=",
+    );
+    assert_eq(
+        greeted("--lang en -l -n 4 Ann"),
+        "loud=true times=4 given=true sep=[, ] lang=en name=Ann extra=",
+    );
+    assert_eq(
+        greeted("--lang=en -n=4 --sep / Ann"),
+        "loud=false times=4 given=true sep=[/] lang=en name=Ann extra=",
+    );
+    assert_eq(
+        greeted("--loud=true --lang=a=b Ann"),
+        "loud=true times=1 given=false sep=[, ] lang=a=b name=Ann extra=",
+    );
+    assert_eq(
+        greeted("--loud --loud=false --lang=en Ann"),
+        "loud=false times=1 given=false sep=[, ] lang=en name=Ann extra=",
+    );
+}
+
+#[test]
+fn a_value_can_look_like_a_flag() -> () effects { panic } {
+    assert_eq(
+        greeted("--lang=en --times -3 Ann"),
+        "loud=false times=-3 given=true sep=[, ] lang=en name=Ann extra=",
+    );
+    assert_eq(
+        greeted("--lang --loud Ann"),
+        "loud=false times=1 given=false sep=[, ] lang=--loud name=Ann extra=",
+    );
+}
+
+#[test]
+fn positional_arguments_keep_their_order() -> () effects { panic } {
+    assert_eq(
+        greeted("Ann --lang=en Bob -l Cy"),
+        "loud=true times=1 given=false sep=[, ] lang=en name=Ann extra=Bob+Cy",
+    );
+    assert_eq(
+        greeted("--lang=en Ann -- --loud -x"),
+        "loud=false times=1 given=false sep=[, ] lang=en name=Ann extra=--loud+-x",
+    );
+    assert_eq(
+        greeted("--lang=en - -3"),
+        "loud=false times=1 given=false sep=[, ] lang=en name=- extra=-3",
+    );
+}
+
+#[test]
+fn a_wrong_command_line_has_an_error_with_its_kind() -> () effects { panic } {
+    assert_eq(
+        greeted("--loud=maybe"),
+        "InvalidValue [loud] [maybe] --loud expects true or false, found 'maybe'",
+    );
+    assert_eq(
+        greeted("--times=abc"),
+        "InvalidValue [times] [abc] --times expects an integer, found 'abc'",
+    );
+    assert_eq(greeted("--times"), "MissingValue [times] [] --times needs a value");
+    assert_eq(greeted("--bogus"), "UnknownFlag [--bogus] [] unknown flag '--bogus'");
+    assert_eq(greeted("-lx"), "UnknownFlag [-lx] [] unknown flag '-lx'");
+    assert_eq(greeted("Ann"), "MissingRequired [lang] [] missing required flag --lang");
+    assert_eq(greeted("--lang=en"), "MissingRequired [name] [] missing argument <name>");
+    assert_eq(greeted("Ann -h --bogus"), "HelpRequested [help] [] help requested");
+    assert_eq(greeted("Ann --help"), "HelpRequested [help] [] help requested");
+}
+
+#[test]
+fn a_wrong_use_of_a_value_has_an_error_too() -> () effects { panic } {
+    let a = match parse(greet(), string.split("--lang=en Ann", " ")) {
+        Ok(a) => a,
+        Err(err) => panic(err.message),
+    };
+    match get_int(a, "loud") {
+        Ok(_) => assert(false),
+        Err(err) => assert_eq(
+            shown_error(err),
+            "WrongKind [loud] [] --loud is a Bool flag, not Int",
+        ),
+    };
+    match get_bool(a, "nope") {
+        Ok(_) => assert(false),
+        Err(err) => assert_eq(
+            shown_error(err),
+            "UndeclaredName [nope] [] no flag named --nope was declared",
+        ),
+    };
+    match get_positional(a, "extra") {
+        Ok(_) => assert(false),
+        Err(err) => assert_eq(
+            shown_error(err),
+            "UndeclaredName [extra] [] no positional argument named <extra> was declared",
+        ),
+    };
+}
+
+#[test]
+fn an_argument_too_many_is_an_error_without_rest() -> () effects { panic } {
+    let tool = parser("tool", "");
+    let text = match parse(tool, vec.vec_of("stray")) {
+        Ok(_) => "",
+        Err(err) => shown_error(err) + "\n" + error_text(tool, err),
+    };
+    assert_eq(text, """UnexpectedArgument [stray] [stray] unexpected argument 'stray'
+error: unexpected argument 'stray'
+usage: tool [options]
+run 'tool --help' for more information
+
+""");
+}
+
+#[test]
+fn the_help_text_has_all_arguments() -> () effects { panic } {
+    let p = parser("greet", "Print a greeting.");
+    let p = flag_bool(p, "loud", "l", "Print in upper case");
+    let p = flag_int(p, "times", "n", "How often to greet", 1);
+    let p = flag_string(p, "sep", "", "Separator", ", ");
+    let p = flag_string(p, "prefix", "", "Line prefix", "");
+    let p = required_int(p, "port", "p", "Port to use");
+    let p = positional(p, "name", "Who to greet");
+    let p = rest(p, "extra", "More names");
+    let help = """usage: greet [options] <name> [extra...]
+
+Print a greeting.
+
+arguments:
+  <name>                 Who to greet
+  [extra...]             More names
+
+options:
+  -l, --loud             Print in upper case
+  -n, --times <int>      How often to greet (default: 1)
+      --sep <string>     Separator (default: ", ")
+      --prefix <string>  Line prefix
+  -p, --port <int>       Port to use (required)
+  -h, --help             Print this help
+
+""";
+    assert_eq(help_text(p), help);
+    let asked = ArgsError {
+        kind: HelpRequested,
+        name: "help",
+        value: "",
+        message: "help requested",
+    };
+    assert_eq(error_text(p, asked), help);
+    assert_eq(
+        help_text(parser("tool", "")),
+        "usage: tool [options]\n\noptions:\n  -h, --help  Print this help\n",
+    );
+}
+
+fn declared(p: ArgParser) -> String {
+    match parse(p, vec.new_vec()) {
+        Ok(_) => "ok",
+        Err(err) => shown_error(err),
+    }
+}
+
+#[test]
+fn a_wrong_declaration_is_an_error() -> () effects { panic } {
+    let x = parser("x", "");
+    assert_eq(declared(x), "ok");
+    assert_eq(
+        declared(flag_bool(x, "help", "", "")),
+        "InvalidDeclaration [help] [] the flag name 'help' is reserved for --help",
+    );
+    assert_eq(
+        declared(flag_bool(x, "verbose", "h", "")),
+        "InvalidDeclaration [verbose] [] the short name 'h' is reserved for -h",
+    );
+    assert_eq(
+        declared(flag_bool(x, "", "", "")),
+        "InvalidDeclaration [] [] flag name '' must be non-empty and written without dashes",
+    );
+    assert_eq(
+        declared(flag_bool(x, "-a", "", "")),
+        "InvalidDeclaration [-a] [] flag name '-a' must be non-empty and written without dashes",
+    );
+    assert_eq(
+        declared(flag_bool(x, "a", "ab", "")),
+        "InvalidDeclaration [a] [] short name 'ab' of --a must be one character",
+    );
+    assert_eq(
+        declared(flag_bool(flag_bool(x, "a", "q", ""), "b", "q", "")),
+        "InvalidDeclaration [b] [] the short name 'q' is declared twice",
+    );
+    assert_eq(
+        declared(flag_bool(flag_int(x, "a", "", "", 0), "a", "", "")),
+        "InvalidDeclaration [a] [] the name 'a' is declared twice",
+    );
+    assert_eq(
+        declared(positional(flag_bool(x, "a", "", ""), "a", "")),
+        "InvalidDeclaration [a] [] the name 'a' is declared twice",
+    );
+    assert_eq(
+        declared(positional(x, "", "")),
+        "InvalidDeclaration [] [] positional argument names must be non-empty",
+    );
+    assert_eq(
+        declared(rest(positional(x, "a", ""), "a", "")),
+        "InvalidDeclaration [a] [] the name 'a' is declared twice",
+    );
+}
