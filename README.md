@@ -1,13 +1,13 @@
-# Command-line arguments for AICore
+# Command-line arguments for Liyana
 
-Reads the arguments of a program as typed flags and positional arguments, and makes the help text. This is a package for the programming language [AICore](https://github.com/keaz/aicore).
+Reads the arguments of a program as typed flags and positional arguments, and makes the help text. This is a package for the programming language [Liyana](https://github.com/keaz/aicore).
 
 ```toml
 [dependencies]
 args = { git = "https://github.com/keaz/aicore-args", tag = "v0.1.0" }
 ```
 
-```aic
+```liyana
 import args;
 import std.io;
 import std.string;
@@ -54,7 +54,7 @@ fn main() -> Int effects { env, io } capabilities { env, io } {
 }
 ```
 
-[examples/cli_flags.aic](examples/cli_flags.aic) is a complete program: `aic run examples/cli_flags.aic -- -u -n 3 --word ab x y` prints `ABABAB X Y`.
+[examples/cli_flags.liy](examples/cli_flags.liy) is a complete program: `liyana run examples/cli_flags.liy -- -u -n 3 --word ab x y` prints `ABABAB X Y`.
 
 ## Declare the arguments
 
@@ -137,9 +137,9 @@ options:
 
 ## Work on the package
 
-`./ci.sh` checks the format, the types, the tests, the example and the memory. `AIC=<path> ./ci.sh` uses another compiler.
+`./ci.sh` checks the format, the types, the tests, the example and the memory. `LIYANA=<path> ./ci.sh` uses another compiler.
 
-- The package is written in AICore. It has no intrinsic function and no C code.
+- The package is written in Liyana. It has no intrinsic function and no C code.
 - When it needs something that only the compiler or `std` can give, the general feature gets an issue in the compiler repository.
 
 ## License
